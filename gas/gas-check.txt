@@ -1,0 +1,13 @@
+pythia (local fork): 0xf15AbA77DE3BF773d83d2D4998E8FCb8829E7C78
+-- cap is enforced? (a tx asking for 2^24+1 gas must be rejected)
+   NOT enforced by this anvil
+
+case                                                       replay     answer()   status
+hello                                                     6439836      7601175     true
+what should i build next                                  9409725     10581630     true
+should i quit my job and sail around the world alone      9847764     11142548     true
+xq zv kj pw rt mn bl qz wx yv jk lp                       9387298     10601654     true
+sweep()                                                         -        43501     true
+treasury after sweep: 0.001950000000000000 ETH
+answer() with refund                                            -      9948840     true
+waker paid 384963628435320 wei for gas, net cost after refund 1573931191124 wei (basefee 38529622, refund 383389697244196)
