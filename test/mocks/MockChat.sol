@@ -67,7 +67,7 @@ contract RefusingWaker {
     }
 }
 
-/// @notice A waker whose receive() tries to re-enter Pythia while the refund is being paid.
+/// @notice A waker whose receive() tries to re-enter Pythia while its gas is being paid back.
 contract ReentrantWaker {
     address public pythia;
     uint256 public target;

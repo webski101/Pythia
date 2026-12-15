@@ -3,11 +3,12 @@ pythia (local fork): 0xf15AbA77DE3BF773d83d2D4998E8FCb8829E7C78
    NOT enforced by this anvil
 
 case                                                       replay     answer()   status
-hello                                                     6439836      7601175     true
-what should i build next                                  9409725     10581630     true
-should i quit my job and sail around the world alone      9847764     11142548     true
-xq zv kj pw rt mn bl qz wx yv jk lp                       9387298     10601654     true
-sweep()                                                         -        43501     true
+hello                                                     6853751      8046674     true
+what should i build next                                  8538192      9748215     true
+should i quit my job and sail around the world alone      9847764     11167049     true
+xq zv kj pw rt mn bl qz wx yv jk lp                       9386999     10610860     true
+sweep()                                                         -        43558     true
 treasury after sweep: 0.001950000000000000 ETH
-answer() with refund                                            -      9948840     true
-waker paid 384963628435320 wei for gas, net cost after refund 1573931191124 wei (basefee 38529622, refund 383389697244196)
+payBack() (sent by someone else)                                -        95077     true
+gas owed to the waker of the accepted reading: 868028489543148 wei; waker received: 868028489543148 wei
+treasury after pay-back: 0.001081971510456852 ETH

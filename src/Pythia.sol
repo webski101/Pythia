@@ -10,13 +10,15 @@ import {PythiaText as T} from "./lib/PythiaText.sol";
 ///         Anyone can wake Pythia on a poidh bounty named "ask chatevm: <question>". In that one transaction Pythia reads
 ///         the bounty onchain, runs ChatEVM (a 200K-parameter model that lives in EVM bytecode) and files the reply as a
 ///         real poidh claim, with an SVG card as its NFT. If the bounty's issuer accepts the reading, the payout lands in
-///         Pythia's treasury (sweep), and the treasury pays back the gas of whoever wakes Pythia next.
+///         Pythia's treasury, and the treasury pays back the gas of the waker whose reading was accepted.
 ///
 ///         No owner, no admin, no upgrade, no server. Built for poidh bounty #1601 (https://poidh.xyz/base/bounty/1601).
 ///         ChatEVM by ryley-o.eth (https://chatevm.abxfs.app, CC0). poidh (https://poidh.xyz).
 ///
 /// @dev    Rule kept from ChatEVM's whitepaper: a reply is untrusted text, so nothing here moves value because of what a
-///         reply says. Humans (the bounty issuer) decide payouts. The waker refund depends only on gas burnt and basefee.
+///         reply says. Humans (the bounty issuer) decide payouts. A waker's gas (basefee only) is recorded at the wake and
+///         paid back only once a human accepts that reading: nobody can drain the treasury by waking Pythia on bounties
+///         they then cancel.
 contract Pythia {
     // ------------------------------------------------------------------ immutable wiring (set once, no admin)
     IChatModel public immutable CHAT;
@@ -24,7 +26,7 @@ contract Pythia {
 
     uint256 public constant MAX_READINGS = 3; // per bounty
     uint256 public constant MIN_REFUND_BOUNTY = 0.002 ether; // refunds only for bounties at least this large
-    uint256 public constant REFUND_OVERHEAD = 30_000; // intrinsic gas + calldata + the refund transfer, not seen by gasleft()
+    uint256 public constant REFUND_OVERHEAD = 40_000; // intrinsic gas, calldata and the record write, not seen by gasleft()
     bytes32 private constant TOO_LONG = keccak256("too long");
 
     /// @notice Where the claim description sends people (the app). Set at deploy, never changes.
@@ -42,11 +44,18 @@ contract Pythia {
 
     struct Totals {
         uint64 readings; // readings filed
-        uint96 refunded; // wei paid back to wakers
+        uint96 refunded; // wei paid back to wakers of accepted readings
         uint96 earned; // wei swept in from poidh payouts
     }
 
+    /// @dev What a waker is owed for one reading, paid when that reading is accepted. One slot.
+    struct Owed {
+        address waker;
+        uint96 amount;
+    }
+
     mapping(uint256 bountyId => Book) private _books;
+    mapping(uint256 claimId => Owed) private _owed;
     Totals public totals;
     uint256 private constant _LOCK_SLOT = 0x9e5c5e1f2d3b4a59c8f7e6d5c4b3a29180f7e6d5c4b3a2918070605040302010;
 
@@ -54,7 +63,8 @@ contract Pythia {
     event Reading(
         uint256 indexed bountyId, uint256 indexed claimId, address indexed waker, bytes32 seed, bytes prompt, bytes reply
     );
-    event Refunded(address indexed waker, uint256 amount);
+    event GasOwed(uint256 indexed claimId, address indexed waker, uint256 amount);
+    event Refunded(uint256 indexed claimId, address indexed waker, uint256 amount);
     event Swept(uint256 amount);
     event Fed(address indexed from, uint256 amount);
 
@@ -64,6 +74,10 @@ contract Pythia {
     error PromptTooLong();
     error ModelFailed(bytes data);
     error NothingToSweep();
+    error NothingOwed();
+    error NotAccepted();
+    error EmptyTreasury();
+    error TransferFailed();
     error Reentrancy();
 
     constructor(IChatModel chat_, IPoidhV3 poidh_, string memory link_) {
@@ -97,7 +111,12 @@ contract Pythia {
         bytes32 seed;
         (claimId, seed) = _book(bountyId);
         _file(bountyId, claimId, prompt, seed);
-        if (amount >= MIN_REFUND_BOUNTY) _refund(gasStart);
+        if (amount >= MIN_REFUND_BOUNTY) {
+            // basefee only, never gasprice: the tip is the waker's own choice
+            uint256 owed = (gasStart - gasleft() + REFUND_OVERHEAD) * block.basefee;
+            _owed[claimId] = Owed(msg.sender, uint96(owed));
+            emit GasOwed(claimId, msg.sender, owed);
+        }
     }
 
     /// @dev Checks the cap and the one-reading-per-block rule, derives the seed, and records the reading
@@ -128,20 +147,6 @@ contract Pythia {
             bountyId, string(reply), _description(asked, T.clean(a.read), seed), T.cardURI(asked, reply, bountyId)
         );
         emit Reading(bountyId, claimId, msg.sender, seed, asked, a.reply);
-    }
-
-    /// @dev Last step of a wake: pay back gas burnt so far times basefee (never gasprice), capped by the treasury.
-    ///      A failed transfer (a waker that refuses ETH) is ignored and the ETH stays in the treasury.
-    function _refund(uint256 gasStart) internal {
-        uint256 refund = (gasStart - gasleft() + REFUND_OVERHEAD) * block.basefee;
-        uint256 bal = address(this).balance;
-        if (refund > bal) refund = bal;
-        if (refund == 0) return;
-        (bool sent,) = msg.sender.call{value: refund}("");
-        if (sent) {
-            totals.refunded += uint96(refund);
-            emit Refunded(msg.sender, refund);
-        }
     }
 
     /// @dev Ask ChatEVM with the full prompt, then its first 6, 4 and 2 words. Only a "too long" revert retries;
@@ -193,6 +198,31 @@ contract Pythia {
     /// @notice Pull accepted bounty payouts from poidh into Pythia's treasury. Anyone can call it.
     function sweep() external nonReentrant returns (uint256 amount) {
         if (POIDH.pendingWithdrawals(address(this)) == 0) revert NothingToSweep();
+        amount = _sweep();
+    }
+
+    /// @notice Once a reading is accepted, pay its waker back the gas recorded at the wake (capped by the treasury).
+    ///         Anyone can call it; the ETH always goes to the waker. Sweeps pending payouts first.
+    function payBack(uint256 claimId) external nonReentrant returns (uint256 paid) {
+        Owed memory o = _owed[claimId];
+        if (o.amount == 0) revert NothingOwed();
+        (,,,,,,, bool accepted) = POIDH.claims(claimId);
+        if (!accepted) revert NotAccepted();
+        if (POIDH.pendingWithdrawals(address(this)) != 0) _sweep();
+
+        paid = o.amount;
+        uint256 bal = address(this).balance;
+        if (paid > bal) paid = bal;
+        if (paid == 0) revert EmptyTreasury();
+
+        _owed[claimId].amount = o.amount - uint96(paid); // a partial payment leaves the rest owed
+        totals.refunded += uint96(paid);
+        emit Refunded(claimId, o.waker, paid);
+        (bool sent,) = o.waker.call{value: paid}("");
+        if (!sent) revert TransferFailed();
+    }
+
+    function _sweep() internal returns (uint256 amount) {
         uint256 before = address(this).balance;
         POIDH.withdraw();
         amount = address(this).balance - before;
@@ -230,11 +260,17 @@ contract Pythia {
         if (b.count >= MAX_READINGS || b.lastBlock >= block.number) ok = false;
     }
 
-    /// @notice The refund a wake of `bountyId` would get for burning `gasUsed`, at this block's basefee.
-    function refundFor(uint256 bountyId, uint256 gasUsed) external view returns (uint256 refund) {
+    /// @notice The gas a wake of `bountyId` that burns `gasUsed` would be owed at this block's basefee
+    ///         (paid back if and when that reading is accepted).
+    function refundFor(uint256 bountyId, uint256 gasUsed) external view returns (uint256) {
         (,,,, uint256 amount,,,) = POIDH.bounties(bountyId);
         if (amount < MIN_REFUND_BOUNTY) return 0;
-        refund = gasUsed * block.basefee;
-        if (refund > address(this).balance) refund = address(this).balance;
+        return gasUsed * block.basefee;
+    }
+
+    /// @notice Who woke Pythia for a reading, and the gas still owed to them (0 once paid back, or if not eligible).
+    function owedOf(uint256 claimId) external view returns (address waker, uint256 amount) {
+        Owed memory o = _owed[claimId];
+        return (o.waker, o.amount);
     }
 }

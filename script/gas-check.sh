@@ -34,17 +34,17 @@ for q in "hello" "what should i build next" "should i quit my job and sail aroun
   rg=$(cast estimate $CHAT "replay(bytes,bytes32)" $(cast from-utf8 "$asked") $seed --rpc-url $L --gas-limit 16777216)
   printf "%-52s %12s %12s %8s\n" "${q:0:52}" "$rg" "$(gas $tx)" "$(st $tx)"
 done
-# accept the first reading, sweep, and do one refunded wake
+# accept the first reading, sweep its payout in, then pay its waker back
 first=$(cast call $POIDH "claimCounter()(uint256)" --rpc-url $L); first=$((first-4))
 bid=$(cast call $POIDH "claims(uint256)(uint256,address,uint256,address,string,string,uint256,bool)" $first --rpc-url $L | sed -n 3p)
+owed=$(cast call $PY "owedOf(uint256)(address,uint256)" $first --rpc-url $L | sed -n 2p | cut -d' ' -f1)
 cast send $POIDH "acceptClaim(uint256,uint256)" $bid $first --rpc-url $L --unlocked --from $ASKER >/dev/null
-tx=$(cast send $PY "sweep()" --rpc-url $L --unlocked --from $WAKER --gas-limit 200000 --json | jq -r .transactionHash)
+tx=$(cast send $PY "sweep()" --rpc-url $L --unlocked --from $ASKER --gas-limit 200000 --json | jq -r .transactionHash)
 printf "%-52s %12s %12s %8s\n" "sweep()" "-" "$(gas $tx)" "$(st $tx)"
 echo "treasury after sweep: $(cast balance $PY --rpc-url $L --ether) ETH"
-id=$(post "is the sea awake" 0.002ether)
 b0=$(cast balance $WAKER --rpc-url $L)
-tx=$(cast send $PY "answer(uint256)" $id --rpc-url $L --unlocked --from $WAKER --gas-limit 16777216 --json | jq -r .transactionHash)
-b1=$(cast balance $WAKER --rpc-url $L); gp=$(cast receipt $tx effectiveGasPrice --rpc-url $L); bf=$(cast block $(cast receipt $tx blockNumber --rpc-url $L) --field baseFeePerGas --rpc-url $L)
-paid=$(( $(gas $tx) * gp )); net=$(( b0 - b1 ))
-printf "%-52s %12s %12s %8s\n" "answer() with refund" "-" "$(gas $tx)" "$(st $tx)"
-echo "waker paid $paid wei for gas, net cost after refund $net wei (basefee $bf, refund $((paid-net)))"
+tx=$(cast send $PY "payBack(uint256)" $first --rpc-url $L --unlocked --from $ASKER --gas-limit 200000 --json | jq -r .transactionHash)
+b1=$(cast balance $WAKER --rpc-url $L)
+printf "%-52s %12s %12s %8s\n" "payBack() (sent by someone else)" "-" "$(gas $tx)" "$(st $tx)"
+echo "gas owed to the waker of the accepted reading: $owed wei; waker received: $((b1-b0)) wei"
+echo "treasury after pay-back: $(cast balance $PY --rpc-url $L --ether) ETH"

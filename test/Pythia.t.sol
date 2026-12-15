@@ -286,71 +286,118 @@ contract PythiaTest is Test {
         assertEq(count, 0);
     }
 
-    // ------------------------------------------------------------------ refunds
-    function test_refund_math() public {
-        vm.deal(address(this), 1 ether);
-        (bool ok,) = address(pythia).call{value: 1 ether}("");
-        assertTrue(ok);
-        uint256 id = _post("ask chatevm: is the sea awake", 0.002 ether);
+    // ------------------------------------------------------------------ refunds (paid when a reading is accepted)
+    function _accept(uint256 id, uint256 c) internal {
+        vm.prank(asker, asker);
+        poidh.acceptClaim(id, c);
+    }
+
+    function test_refund_recordedAtWake_paidOnAccept() public {
+        uint256 id = _post("ask chatevm: is the sea awake", 0.01 ether);
         vm.roll(block.number + 1);
         vm.fee(2 gwei);
         vm.txGasPrice(3 gwei); // the tip is never refunded: basefee only
         uint256 b0 = waker.balance;
         vm.prank(waker, waker);
         uint256 g = gasleft();
-        pythia.answer(id);
+        uint256 c = pythia.answer(id);
         uint256 used = g - gasleft();
-        uint256 refund = waker.balance - b0;
-        assertGt(refund, 0);
-        assertEq(refund % 2 gwei, 0, "a multiple of basefee");
-        uint256 gasPaid = refund / 2 gwei;
-        // what the contract counted is close to what the call really burnt (+ the fixed overhead for intrinsic gas)
-        assertApproxEqAbs(gasPaid, used + 30_000, 40_000);
-        (, uint96 refunded,) = pythia.totals();
-        assertEq(refunded, refund);
-        assertEq(pythia.treasury(), 1 ether - refund);
+        assertEq(waker.balance, b0, "nothing paid at the wake");
+
+        (address w, uint256 owed) = pythia.owedOf(c);
+        assertEq(w, waker);
+        assertEq(owed % 2 gwei, 0, "a multiple of basefee");
+        // never more than the waker really paid in basefee: call gas + 21,000 intrinsic + calldata
+        assertLe(owed, (used + 21_000 + 600) * 2 gwei, "owed <= gas really burnt");
+        assertGe(owed, (used + 21_000 - 30_000) * 2 gwei, "owed close to gas really burnt");
+
+        vm.expectRevert(Pythia.NotAccepted.selector);
+        pythia.payBack(c);
+
+        _accept(id, c);
+        vm.prank(makeAddr("anyone")); // anyone can trigger it; the ETH goes to the waker
+        uint256 paid = pythia.payBack(c);
+        assertEq(paid, owed);
+        assertEq(waker.balance - b0, owed);
+        assertEq(pythia.treasury(), 0.0975 ether / 10 - owed, "payout swept in, refund paid out");
+        (, uint96 refunded, uint96 earned) = pythia.totals();
+        assertEq(refunded, owed);
+        assertEq(earned, 0.00975 ether);
+
+        (, owed) = pythia.owedOf(c);
+        assertEq(owed, 0);
+        vm.expectRevert(Pythia.NothingOwed.selector);
+        pythia.payBack(c);
     }
 
-    function test_refund_cappedByTreasury() public {
-        vm.deal(address(pythia), 1000 gwei);
+    function test_refund_cancelledBountyNeverPays() public {
+        vm.deal(address(pythia), 1 ether); // a well-fed treasury
         uint256 id = _post("ask chatevm: is the sea awake", 0.002 ether);
+        uint256 c1 = _wake(waker, id);
+        uint256 c2 = _wake(waker, id);
+        vm.prank(asker, asker);
+        poidh.cancelSoloBounty(id);
+        vm.expectRevert(Pythia.NotAccepted.selector);
+        pythia.payBack(c1);
+        vm.expectRevert(Pythia.NotAccepted.selector);
+        pythia.payBack(c2);
+        assertEq(pythia.treasury(), 1 ether, "the post-and-cancel drain is closed");
+    }
+
+    function test_refund_onlyTheAcceptedReading() public {
+        vm.deal(address(pythia), 1 ether);
+        uint256 id = _post("ask chatevm: is the sea awake", 0.002 ether);
+        uint256 c1 = _wake(waker, id);
+        uint256 c2 = _wake(makeAddr("w2"), id);
+        _accept(id, c2);
+        vm.expectRevert(Pythia.NotAccepted.selector);
+        pythia.payBack(c1);
+        assertGt(pythia.payBack(c2), 0);
+    }
+
+    function test_refund_cappedByTreasury_partialThenRest() public {
+        vm.fee(100 gwei); // gas owed (~0.14 ETH) is far more than the 0.00195 ETH payout
+        uint256 id = _post("ask chatevm: is the sea awake", 0.002 ether);
+        uint256 c = _wake(waker, id);
+        (, uint256 owed) = pythia.owedOf(c);
+        _accept(id, c);
         uint256 b0 = waker.balance;
-        _wake(waker, id);
-        assertEq(waker.balance - b0, 1000 gwei);
+        assertEq(pythia.payBack(c), 0.00195 ether, "capped by the treasury");
         assertEq(pythia.treasury(), 0);
+        vm.expectRevert(Pythia.EmptyTreasury.selector);
+        pythia.payBack(c);
+        vm.deal(address(this), 1 ether);
+        (bool ok,) = address(pythia).call{value: 1 ether}(""); // someone feeds the oracle
+        assertTrue(ok);
+        pythia.payBack(c);
+        assertEq(waker.balance - b0, owed, "paid in full in the end");
     }
 
     function test_refund_onlyForBountiesOver0_002() public {
         vm.deal(address(pythia), 1 ether);
         uint256 id = _post("ask chatevm: is the sea awake", 0.0019 ether);
-        uint256 b0 = waker.balance;
-        _wake(waker, id);
-        assertEq(waker.balance, b0);
-        assertEq(pythia.treasury(), 1 ether);
+        uint256 c = _wake(waker, id);
+        (address w, uint256 owed) = pythia.owedOf(c);
+        assertEq(w, address(0));
+        assertEq(owed, 0);
+        _accept(id, c);
+        vm.expectRevert(Pythia.NothingOwed.selector);
+        pythia.payBack(c);
     }
 
-    function test_refund_emptyTreasury() public {
-        uint256 id = _post("ask chatevm: is the sea awake", 0.01 ether);
-        uint256 b0 = waker.balance;
-        _wake(waker, id);
-        assertEq(waker.balance, b0);
-    }
-
-    function test_refund_refusedStaysInTreasury() public {
-        vm.deal(address(pythia), 1 ether);
+    function test_refund_refusingWaker() public {
         uint256 id = _post("ask chatevm: is the sea awake", 0.002 ether);
         RefusingWaker r = new RefusingWaker();
         vm.roll(block.number + 1);
         uint256 c = r.wake(address(pythia), id);
-        (, address issuer,,,,,,) = poidh.claims(c);
-        assertEq(issuer, address(pythia));
-        assertEq(pythia.treasury(), 1 ether);
-        (, uint96 refunded,) = pythia.totals();
-        assertEq(refunded, 0);
+        _accept(id, c);
+        vm.expectRevert(Pythia.TransferFailed.selector);
+        pythia.payBack(c);
+        (, uint256 owed) = pythia.owedOf(c);
+        assertGt(owed, 0, "still owed: nothing lost");
     }
 
     function test_refundFor_view() public {
-        vm.deal(address(pythia), 1 ether);
         uint256 id = _post("ask chatevm: x", 0.002 ether);
         assertEq(pythia.refundFor(id, 1_000_000), 1_000_000 * 1 gwei);
         uint256 small = _post("ask chatevm: x", 0.001 ether);
@@ -359,12 +406,15 @@ contract PythiaTest is Test {
 
     // ------------------------------------------------------------------ reentrancy
     function test_reentrancy_blocked() public {
-        vm.deal(address(pythia), 1 ether);
         uint256 id = _post("ask chatevm: is the sea awake", 0.002 ether);
         uint256 id2 = _post("ask chatevm: is the sky awake", 0.002 ether);
         ReentrantWaker r = new ReentrantWaker();
         vm.roll(block.number + 1);
         r.wake(address(pythia), id, id2);
+        uint256 c = poidh.claimCounter() - 1;
+        _accept(id, c);
+        vm.roll(block.number + 1);
+        pythia.payBack(c); // pays r, whose receive() tries to re-enter answer() and sweep()
         assertTrue(r.tried());
         assertEq(bytes4(r.lastError()), Pythia.Reentrancy.selector);
         (uint256 count,,) = pythia.readingsOf(id2);
@@ -415,33 +465,37 @@ contract PythiaTest is Test {
     }
 
     // ------------------------------------------------------------------ property: no value moves on reply content
-    /// Whatever ChatEVM says (any bytes: garbled, hostile, markup, invalid UTF-8), the wake files a claim, the treasury
-    /// changes only by the gas refund (independent of words), and an accepted reading pays exactly bounty * 97.5%.
+    /// Whatever ChatEVM says (any bytes: garbled, hostile, markup, invalid UTF-8), the wake files a claim and moves no
+    /// ETH at all; the gas owed depends only on gas burnt and basefee; an accepted reading pays exactly bounty * 97.5%
+    /// into the treasury, and only an accepted reading pays its waker back.
     function testFuzz_noValueMovesOnReplyContent(bytes memory reply, bool accept) public {
         vm.assume(reply.length <= 200);
         chat.setReply(reply);
         vm.deal(address(pythia), 1 ether);
         uint256 id = _post("ask chatevm: is the sea awake", 0.002 ether);
         vm.roll(block.number + 1);
-        uint256 t0 = pythia.treasury();
         uint256 b0 = waker.balance;
         vm.prank(waker, waker);
         uint256 g = gasleft();
         uint256 c = pythia.answer(id);
         uint256 used = g - gasleft();
-        uint256 refund = waker.balance - b0;
-        assertEq(t0 - pythia.treasury(), refund, "treasury moves only by the refund");
-        assertLe(refund, (used + 30_000) * block.basefee, "refund bounded by gas burnt at basefee");
+        assertEq(pythia.treasury(), 1 ether, "a wake moves no ETH");
+        assertEq(waker.balance, b0);
+        (, uint256 owed) = pythia.owedOf(c);
+        assertLe(owed, (used + 21_600) * block.basefee, "owed bounded by gas burnt at basefee");
 
         (,,,, string memory name,,,) = poidh.claims(c);
         assertTrue(_validUtf8(bytes(name)), "claim name is valid UTF-8");
         assertLe(bytes(T.card("is the sea awake", T.clean(reply), id)).length, 600);
 
         if (accept) {
-            vm.prank(asker, asker);
-            poidh.acceptClaim(id, c);
-            assertEq(pythia.sweep(), 0.00195 ether, "payout fixed by poidh, not by the reply");
+            _accept(id, c);
+            assertEq(pythia.payBack(c), owed);
+            assertEq(pythia.treasury(), 1 ether + 0.00195 ether - owed, "payout fixed by poidh, not by the reply");
+            assertEq(waker.balance - b0, owed);
         } else {
+            vm.expectRevert(Pythia.NotAccepted.selector);
+            pythia.payBack(c);
             vm.expectRevert(Pythia.NothingToSweep.selector);
             pythia.sweep();
         }

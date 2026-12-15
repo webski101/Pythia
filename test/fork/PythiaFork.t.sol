@@ -48,28 +48,18 @@ contract PythiaForkTest is Test {
 
     function test_fork_fullLoop() public {
         // 1. an EOA posts an ask-bounty
+        vm.fee(0.1 gwei);
         uint256 id = _post("ask chatevm: what should i build next", 0.002 ether);
 
         // 2. anyone wakes Pythia: a real claim appears, filed by Pythia, with the card as its tokenURI
+        uint256 before = waker.balance;
         (uint256 claimId, uint256 used) = _wake(waker, id);
-        (, address issuer, uint256 bId,, string memory reply, string memory desc,, bool accepted) = POIDH.claims(claimId);
-        assertEq(issuer, address(pythia), "claim issuer");
-        assertEq(bId, id);
-        assertFalse(accepted);
-        assertGt(bytes(reply).length, 0);
-        string memory uri = INFT(NFT).tokenURI(claimId);
-        assertEq(_prefix(bytes(uri), 26), "data:image/svg+xml;base64,");
-        assertEq(INFT(NFT).ownerOf(claimId), address(POIDH)); // escrowed by poidh until accepted
-        console2.log("answer() gas (first wake, no refund: empty treasury):", used);
-        console2.log("reply:", reply);
-        console2.log("description:", desc);
-        console2.log("uri bytes:", bytes(uri).length);
-        vm.writeFile("gas/fork-card-uri.txt", uri);
-
-        // the reading is replayable by anyone: same prompt, same seed, same reply
-        (,,,, bytes memory askedPrompt, bytes32 seed) = _lastReading();
-        IChatModel.Answer memory again = CHAT.replay(askedPrompt, seed);
-        assertEq(again.reply, bytes(reply), "replay must reproduce the reply");
+        _checkClaim(id, claimId);
+        (address w, uint256 owed) = pythia.owedOf(claimId);
+        assertEq(w, waker);
+        assertLe(owed, (used + 21_600) * block.basefee, "owed <= gas really burnt at basefee");
+        console2.log("answer() gas:", used);
+        console2.log("gas owed to waker (wei):", owed);
 
         // 3. the issuer accepts the reading; sweep() pulls the payout into the treasury
         vm.prank(asker, asker);
@@ -81,18 +71,46 @@ contract PythiaForkTest is Test {
         assertEq(swept, 0.002 ether * 9750 / 10000, "payout minus 2.5% fee");
         assertEq(pythia.treasury(), swept);
 
-        // 4. the next waker gets their gas back (basefee only, capped by the treasury)
-        vm.fee(0.1 gwei);
+        // 4. the accepted reading pays its waker back (anyone can trigger it)
+        vm.prank(waker2);
+        g = gasleft();
+        uint256 paid = pythia.payBack(claimId);
+        console2.log("payBack() gas:", g - gasleft());
+        assertEq(paid, owed);
+        assertEq(waker.balance - before, owed, "waker refunded");
+        assertEq(pythia.treasury(), swept - owed, "the surplus stays in the treasury");
+        (, uint96 refundedTotal, uint96 earned) = pythia.totals();
+        assertEq(refundedTotal, owed);
+        assertEq(earned, swept);
+
+    }
+
+    function test_fork_cancelledNeverPaysBack() public {
         uint256 id2 = _post("ask chatevm: is the sea awake", 0.002 ether);
-        uint256 before = waker2.balance;
-        (, uint256 used2) = _wake(waker2, id2);
-        uint256 refunded = waker2.balance - before;
-        console2.log("answer() gas (second wake, with refund):", used2);
-        console2.log("refund wei:", refunded);
-        assertGt(refunded, 0, "waker refunded");
-        assertLe(refunded, (used2 + 30_000) * block.basefee, "never more than gas burnt at basefee");
-        (, uint96 refundedTotal,) = pythia.totals();
-        assertEq(refundedTotal, refunded);
+        (uint256 c2,) = _wake(waker2, id2);
+        vm.prank(asker, asker);
+        POIDH.cancelSoloBounty(id2);
+        vm.expectRevert(Pythia.NotAccepted.selector);
+        pythia.payBack(c2);
+    }
+
+    function _checkClaim(uint256 id, uint256 claimId) internal {
+        (, address issuer, uint256 bId,, string memory reply, string memory desc,, bool accepted) = POIDH.claims(claimId);
+        assertEq(issuer, address(pythia), "claim issuer");
+        assertEq(bId, id);
+        assertFalse(accepted);
+        assertGt(bytes(reply).length, 0);
+        string memory uri = INFT(NFT).tokenURI(claimId);
+        assertEq(_prefix(bytes(uri), 26), "data:image/svg+xml;base64,");
+        assertEq(INFT(NFT).ownerOf(claimId), address(POIDH)); // escrowed by poidh until accepted
+        console2.log("reply:", reply);
+        console2.log("description:", desc);
+        console2.log("uri bytes:", bytes(uri).length);
+        vm.writeFile("gas/fork-card-uri.txt", uri);
+        // the reading is replayable by anyone: same prompt, same seed, same reply
+        (,,,, bytes memory askedPrompt, bytes32 seed) = _lastReading();
+        IChatModel.Answer memory again = CHAT.replay(askedPrompt, seed);
+        assertEq(again.reply, bytes(reply), "replay must reproduce the reply");
     }
 
     /// @dev The gas table for P0: replay alone vs a full wake, over a spread of prompts and seeds.
