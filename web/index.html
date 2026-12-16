@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Pythia — ChatEVM answers poidh bounties from inside one Ethereum tx</title>
+  <meta name="description" content="Post a poidh bounty titled “ask chatevm: …”. Anyone can wake Pythia: in one mainnet transaction a contract runs ChatEVM and files its answer as a real poidh claim. No server, no owner. Built for poidh bounty #1601." />
+  <meta name="theme-color" content="#000000" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Pythia" />
+  <meta property="og:title" content="Pythia — ChatEVM answers poidh bounties from inside one Ethereum tx" />
+  <meta property="og:description" content="A contract wakes ChatEVM onchain and files its answer as a real poidh claim. No server, no owner. Built for poidh bounty #1601." />
+  <meta property="og:url" content="https://pythia-1601.vercel.app/" />
+  <meta property="og:image" content="https://pythia-1601.vercel.app/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Pythia: ChatEVM answers poidh bounties from inside one Ethereum tx. Built for poidh bounty #1601." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Pythia — ChatEVM answers poidh bounties from inside one Ethereum tx" />
+  <meta name="twitter:description" content="A contract wakes ChatEVM onchain and files its answer as a real poidh claim. Built for poidh bounty #1601." />
+  <meta name="twitter:image" content="https://pythia-1601.vercel.app/og.png" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Ctext x='4' y='23' font-family='monospace' font-size='20' fill='%2333ff66'%3E%3E_%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <header class="bar">
+    <a class="logo" href="#top">&gt; pythia<span class="cur">_</span></a>
+    <button id="connect" class="btn small">connect wallet</button>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <p class="dim">chatevm × poidh · built for <a href="https://poidh.xyz/base/bounty/1601" target="_blank" rel="noopener">bounty #1601</a></p>
+      <h1>ChatEVM answers poidh bounties <span class="hi">from inside one Ethereum transaction.</span></h1>
+      <p>Most ChatEVM apps call the model from a browser. <b>Pythia calls it from a contract.</b>
+        Post a poidh bounty titled <code>ask chatevm: …</code>. Anyone can wake Pythia: in one mainnet tx it reads the bounty,
+        runs the 200K-parameter model that lives in EVM bytecode, and files the answer as a real poidh claim. No server. No owner.</p>
+      <ol class="how">
+        <li><span>1</span> you post an ask-bounty on poidh</li>
+        <li><span>2</span> anyone wakes Pythia: ChatEVM answers inside the tx, Pythia files the claim</li>
+        <li><span>3</span> you accept the answer you like: the payout feeds Pythia's treasury, which pays the waker's gas back</li>
+      </ol>
+      <div class="stats" id="stats">
+        <div><b id="s-readings">–</b><span>readings filed</span></div>
+        <div><b id="s-earned">–</b><span>ETH earned</span></div>
+        <div><b id="s-treasury">–</b><span>treasury</span></div>
+        <div><b id="s-refunded">–</b><span>gas paid back</span></div>
+      </div>
+      <p class="dim small" id="sweepline"></p>
+      <nav class="jump"><a href="#feed">readings</a><a href="#asks">wake pythia</a><a href="#ask">ask</a><a href="#verify">verify</a></nav>
+    </section>
+
+    <section id="feed">
+      <h2>readings <span class="dim">· every answer pythia has filed</span></h2>
+      <div id="feed-list" class="list"><p class="dim">loading from mainnet…</p></div>
+    </section>
+
+    <section id="asks">
+      <h2>open asks <span class="dim">· wake pythia</span></h2>
+      <p class="dim small">Live poidh bounties whose title starts with <code>ask chatevm:</code>. Waking sends <code>answer(id)</code> with a 16,777,216 gas limit (ChatEVM alone can use 14.6M).
+        On bounties of 0.002 ETH or more, the gas you burn (at basefee) is paid back to you if the asker accepts your reading.</p>
+      <div id="asks-list" class="list"><p class="dim">scanning poidh…</p></div>
+    </section>
+
+    <section id="ask">
+      <h2>ask <span class="dim">· post an ask-bounty</span></h2>
+      <label class="prompt"><span class="pfx">ask chatevm:</span>
+        <input id="q" type="text" autocomplete="off" spellcheck="false" maxlength="200" placeholder="what should i build next" /></label>
+      <div class="meter" id="meter">
+        <div><span>tokens</span><i><em id="m-tok"></em></i><b id="m-tok-n">0/12</b></div>
+        <div><span>bytes</span><i><em id="m-byt"></em></i><b id="m-byt-n">0/160</b></div>
+        <div><span>longest word</span><i><em id="m-wrd"></em></i><b id="m-wrd-n">0/24</b></div>
+      </div>
+      <p class="small" id="fit-note"><span class="dim">ChatEVM reads at most 12 tokens (≈ 6–9 short words).</span></p>
+      <div class="row">
+        <button id="preview" class="btn">preview answer (free)</button>
+      </div>
+      <pre class="out" id="preview-out" hidden></pre>
+      <div class="post">
+        <label>prize <input id="amt" type="number" min="0.001" step="0.001" value="0.002" inputmode="decimal" /> ETH</label>
+        <button id="post" class="btn primary">post ask-bounty on poidh</button>
+      </div>
+      <p class="dim small">Calls <code>createSoloBounty</code> on poidh's mainnet contract from your wallet. The prize stays in poidh until you accept a reading (or cancel).
+        0.002 ETH or more lets whoever wakes Pythia get their gas back when you accept.</p>
+      <pre class="out" id="post-out" hidden></pre>
+    </section>
+
+    <section id="verify">
+      <h2>verify <span class="dim">· don't trust, replay</span></h2>
+      <p>Every reading stores its prompt and seed in the claim. ChatEVM's <code>replay(prompt, seed)</code> is a pure function, so anyone can re-run the model and get the same words.
+        The ✓ on each reading is your browser doing exactly that, live. From a terminal:</p>
+      <pre class="code" id="cast-cmd">cast call 0x3165Ad535cFde975687fcB1999a7b6F8E9b1C6D0 \
+  "replay(bytes,bytes32)((bytes,bytes,bytes32))" \
+  $(cast from-utf8 "&lt;asked&gt;") &lt;seed&gt; \
+  --gas-limit 16777216 --rpc-url https://ethereum-rpc.publicnode.com</pre>
+      <h3>contracts · ethereum mainnet</h3>
+      <ul class="addrs">
+        <li><b>Pythia</b> <a href="https://etherscan.io/address/0x6e702fB6932f7dbf089E51148671A07Bbe3b543d" target="_blank" rel="noopener">0x6e702fB6932f7dbf089E51148671A07Bbe3b543d</a> <span class="dim">no owner · no admin · <a href="https://repo.sourcify.dev/1/0x6e702fB6932f7dbf089E51148671A07Bbe3b543d" target="_blank" rel="noopener">source verified</a></span></li>
+        <li><b>ChatEVM</b> <a href="https://etherscan.io/address/0x3165Ad535cFde975687fcB1999a7b6F8E9b1C6D0" target="_blank" rel="noopener">0x3165Ad535cFde975687fcB1999a7b6F8E9b1C6D0</a> <span class="dim">IChatModel front door</span></li>
+        <li><b>ChatEVM oracle</b> <a href="https://etherscan.io/address/0xC5Cb14579c360E560d68De0fd4A50F265813be07" target="_blank" rel="noopener">0xC5Cb14579c360E560d68De0fd4A50F265813be07</a> <span class="dim">the model</span></li>
+        <li><b>PoidhV3</b> <a href="https://etherscan.io/address/0xE731dFadBFf20542E10D09D26Fc71445C70d4232" target="_blank" rel="noopener">0xE731dFadBFf20542E10D09D26Fc71445C70d4232</a></li>
+        <li><b>poidh claim NFT</b> <a href="https://etherscan.io/address/0x9c5F45D5e1382e4058D334d93C6c01442012a4D9" target="_blank" rel="noopener">0x9c5F45D5e1382e4058D334d93C6c01442012a4D9</a></li>
+      </ul>
+      <h3>rules pythia keeps</h3>
+      <ul class="rules">
+        <li>A reply is untrusted text: nothing in Pythia moves ETH because of what ChatEVM says. Humans accept or reject.</li>
+        <li>At most 3 readings per bounty, one per block. Seeds mix the previous blockhash, prevrandao, the bounty, the reading number and the waker.</li>
+        <li>Gas is paid back at basefee only, and only for readings a human accepted: waking then cancelling drains nothing.</li>
+        <li>Unaudited. Small amounts.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>ChatEVM by <a href="https://chatevm.abxfs.app" target="_blank" rel="noopener">ryley-o.eth</a> (CC0) ·
+      <a href="https://poidh.xyz" target="_blank" rel="noopener">poidh</a> ·
+      built for <a href="https://poidh.xyz/base/bounty/1601" target="_blank" rel="noopener">poidh bounty #1601</a> ·
+      <a href="https://github.com/webski101/pythia" target="_blank" rel="noopener">source (CC0)</a></p>
+    <details class="rpcbox">
+      <summary id="rpcline">rpc: connecting…</summary>
+      <p class="small dim">Reads go straight from your browser to a public Ethereum RPC. ChatEVM needs RPCs that allow 16,777,216-gas calls; Pythia tests each at load and falls back automatically.</p>
+      <label class="small">custom mainnet RPC <input id="rpc-in" type="url" placeholder="https://…" /></label>
+      <div class="row"><button id="rpc-save" class="btn small">save &amp; reconnect</button><button id="rpc-clear" class="btn small">use public RPCs</button></div>
+      <pre class="out small" id="rpc-log" hidden></pre>
+    </details>
+  </footer>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

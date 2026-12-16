@@ -1,0 +1,14 @@
+{
+  "chainId": 1,
+  "Pythia": "0x6e702fB6932f7dbf089E51148671A07Bbe3b543d",
+  "deployTx": "0xe04254e2bffba9cbabf38808b38665f4501b38d17c95aae807251a486b46e6ec",
+  "block": 26639362,
+  "deployer": "0x9fDA8C267517c2931122e11a27eC535c8E265B98",
+  "constructor": {
+    "chat": "0x3165Ad535cFde975687fcB1999a7b6F8E9b1C6D0",
+    "poidh": "0xE731dFadBFf20542E10D09D26Fc71445C70d4232",
+    "link": "https://pythia-1601.vercel.app"
+  },
+  "verified": { "sourcify": "match" },
+  "gasUsed": 2914468
+}
