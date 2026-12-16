@@ -181,7 +181,7 @@ function renderReading(r: Reading): HTMLElement {
     h('p', { class: 'q' }, d?.asked ?? '?'),
     h('p', { class: 'a' }, name),
     h('p', { class: 'meta' }, h('span', { class: `tag ${st}` }, label),
-      link(bountyUrl(bountyId), `bounty #${bountyId}`), r.bounty ? ` · ${eth(r.bounty[4] || 0n)} ETH` : '', ` · claim #${r.cid}`),
+      link(bountyUrl(bountyId), `bounty #${bountyId}`), r.bounty ? (r.bounty[4] ? ` · ${eth(r.bounty[4])} ETH` : st === 'accepted' ? ' · prize paid to Pythia' : '') : '', ` · claim #${r.cid}`),
     h('p', { class: 'meta' }, ver),
   )
   if (r.owed && r.owed[0] !== '0x0000000000000000000000000000000000000000') {
@@ -247,6 +247,8 @@ function renderAsk(o: { id: bigint; b: any; count: number }): HTMLElement {
   const amount: bigint = o.b[4]
   const full = o.count >= 3
   const out = h('pre', { class: 'out', hidden: true })
+  const kept = woke.get(o.id)
+  if (kept) { out.hidden = false; out.replaceChildren(...kept) }
   const note = asked === null ? h('span', { class: 'bad' }, 'too long for ChatEVM, even cut to 2 words')
     : asked === prompt ? h('span', { class: 'dim' }, 'fits ChatEVM as is')
       : h('span', { class: 'warn' }, `Pythia will ask the first ${wordCount(asked)} words: “${asked}”`)
@@ -289,6 +291,9 @@ async function previewWake(id: bigint, count: number, asked: string | null, amou
   }
 }
 
+/** Wake results survive the list refresh that follows them. */
+const woke = new Map<bigint, Node[]>()
+
 async function doWake(id: bigint, amount: bigint, out: HTMLElement) {
   out.hidden = false
   if (!injected()) { out.textContent = noWalletText(); return showNoWallet() }
@@ -302,14 +307,16 @@ async function doWake(id: bigint, amount: bigint, out: HTMLElement) {
     ])
     const gas = BigInt(gasHex)
     out.textContent = `answer(${id}) · gas limit 16,777,216 (≈ ${gas.toLocaleString()} used)\n` +
-      `cost ≈ ${eth(gas * fee, 6)} ETH at basefee + your tip` +
-      (amount >= parseEther('0.002') ? `\nexpected payback if the asker accepts: ≈ ${eth(gas * fee, 6)} ETH` : '\nthis bounty is under 0.002 ETH: no gas payback') +
+      `cost up to ≈ ${eth(gas * fee, 6)} ETH at basefee + your tip (it usually uses less)` +
+      (amount >= parseEther('0.002') ? `\nif the asker accepts, Pythia pays back what the wake really cost` : '\nthis bounty is under 0.002 ETH: no gas payback') +
       '\n\nconfirm in your wallet…'
     const hash = await sendTx(PYTHIA, data, { gas: GAS_CAP })
     out.replaceChildren('sent: ', txLink(hash), '\nChatEVM is thinking inside the transaction…')
     const r = await waitTx(hash)
     if (r.status !== '0x1') throw new Error('the wake reverted on chain (another wake may have landed first)')
-    out.replaceChildren('✓ Pythia answered. ', txLink(hash), '\nYour reading is now a poidh claim: see it under readings.')
+    const done = ['✓ Pythia answered. ', txLink(hash), '\nYour reading is now a poidh claim: see it under readings.']
+    woke.set(id, done.map((n) => (typeof n === 'string' ? document.createTextNode(n) : n.cloneNode(true))))
+    out.replaceChildren(...done)
     toast('Pythia answered ✓')
     refresh()
   } catch (e) {

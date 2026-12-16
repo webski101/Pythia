@@ -77,7 +77,8 @@ h3 { font-size: 15px; margin: 20px 0 8px; }
 .out, .code { white-space: pre-wrap; word-break: break-word; background: #010; border: 1px solid var(--faint); border-radius: 6px; padding: 10px 12px; margin: 10px 0; font: 13px/1.5 var(--mono); color: var(--ink); }
 .code { color: var(--fg); overflow-x: auto; }
 .addrs, .rules { padding-left: 1.1em; font-size: 13px; }
-.addrs li, .rules li { margin: 6px 0; word-break: break-all; }
+.addrs li, .rules li { margin: 6px 0; }
+.addrs li { word-break: break-all; }
 .addrs b { display: inline-block; min-width: 9em; }
 
 footer { padding: 24px 16px 48px; font-size: 13px; color: var(--dim); }

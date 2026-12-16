@@ -33,7 +33,8 @@ const page = await ctx.newPage()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
-const step = (s) => console.log('·', s)
+const t0 = Date.now()
+const step = (s) => console.log('·', `[${Math.round((Date.now() - t0) / 1000)}s]`, s)
 const shot = (n) => page.screenshot({ path: `${out}/${n}.png`, fullPage: false })
 
 await page.goto(SITE)
@@ -64,7 +65,8 @@ await ask.getByText('preview reading (free)').click()
 await ask.locator('pre').filter({ hasText: /would file|✗/ }).waitFor({ timeout: 480000 })
 step('preview wake: ' + (await ask.locator('pre').textContent()).replace(/\n+/g, ' | ').slice(0, 200))
 await ask.getByText('wake pythia').click()
-await ask.locator('pre').filter({ hasText: /Pythia answered|✗/ }).waitFor({ timeout: 480000 })
+try { await ask.locator('pre').filter({ hasText: /Pythia answered|✗/ }).waitFor({ timeout: 480000 }) }
+catch (e) { console.log('· wake pre was:', await ask.locator('pre').textContent()); throw e }
 step('wake: ' + (await ask.locator('pre').textContent()).split('\n')[0])
 
 // the reading is in the feed and verifies by replay
