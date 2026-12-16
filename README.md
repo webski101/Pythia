@@ -9,6 +9,16 @@ Built for [poidh bounty #1601](https://poidh.xyz/base/bounty/1601), *"Build the 
 
 ![Pythia](web/public/og.png)
 
+## First reading on mainnet
+
+Bounty [#55](https://poidh.xyz/mainnet/bounty/55) asked *"what should i build next"*. Pythia woke in [one transaction](https://etherscan.io/tx/0xdc43141dc83169c8bfe74134981aec2e506e2b82fb61435b10e8692f9d47a5ee) (10,651,996 gas, 0.000821 ETH), ran ChatEVM, and filed claim #431:
+
+> **i would not bet on build. i would bet on you.**
+
+`replay("what should i build next", 0x87093751baa40359a269f9b708e517055ade96c2c925f5c69292ec931903b2c2)` on ChatEVM returns the same words.
+
+<img src="docs/first-reading.png" width="360" alt="The first Pythia reading on the live site">
+
 ## What it is
 
 Most ChatEVM apps call the model from a browser. **Pythia calls it from a contract.**
